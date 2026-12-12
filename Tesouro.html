@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tesouro & Dólar ao vivo</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#6b7380;--bd:#e3e6eb;--ok:#0a8f4e;--no:#c0392b;--wa:#b7791f;--ac:#1a56db}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1116;--card:#171b22;--tx:#eef1f5;--mut:#98a1ae;--bd:#272d37;--ok:#3ddc84;--no:#ff6b5e;--wa:#f0b429;--ac:#6ea0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif;padding:12px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:10px}
+h1{font-size:18px;margin:0 0 10px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.mut{color:var(--mut);font-size:12px}
+.pill{padding:3px 10px;border-radius:99px;font-weight:600;font-size:12px;border:1px solid currentColor}
+.ok{color:var(--ok)}.no{color:var(--no)}.wa{color:var(--wa)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}
+.chip{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:99px;padding:6px 12px;white-space:nowrap;font-size:13px}
+.chip.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.bond{border-top:1px solid var(--bd);padding:10px 0}
+.bond:first-child{border-top:0}
+.nm{font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:6px}
+.grid b{display:block;font-variant-numeric:tabular-nums}
+button.r{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:10px;padding:6px 12px}
+a{color:var(--ac)}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="row"><h1>Mercado Tesouro Direto</h1><span id="st" class="pill">…</span></div>
+  <div class="row"><div><div class="mut">Horário de Brasília</div><div class="big" id="clk">--:--:--</div></div>
+  <div style="text-align:right"><div class="mut" id="nx">—</div><div id="cd" style="font-weight:600">—</div></div></div>
+  <div class="grid"><div><span class="mut">Abertura</span><b>09:30</b></div><div><span class="mut">Fechamento</span><b>18:00</b></div><div><span class="mut">Manutenção</span><b>05:00–09:30</b></div></div>
+  <div class="mut" id="src" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <div class="row"><div><div class="mut">Dólar (USD → BRL)</div><div class="big" id="usd">—</div></div>
+  <div style="text-align:right"><div id="chg" style="font-weight:600">—</div><div class="mut" id="hl">—</div></div></div>
+  <div class="mut" id="usdt"></div>
+</div>
+
+<div class="row" style="margin:4px 2px 8px"><b>Títulos públicos</b><button class="r" id="rf">↻ Atualizar</button></div>
+<div class="chips" id="chips"></div>
+<div class="card" id="list"><div class="mut">Carregando…</div></div>
+<div class="mut" id="err"></div>
+<p class="mut">Fontes: <a href="https://www.tesourodireto.com.br/titulos/precos-e-taxas.htm">Tesouro Direto</a> · AwesomeAPI (câmbio). Fora do horário (18h–5h, fins de semana e feriados) os preços são apenas de referência.</p>
+
+<script>
+const TZ='America/Sao_Paulo';
+const $=id=>document.getElementById(id);
+const fmt=(n,d=2)=>n==null||isNaN(n)?'—':Number(n).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const brl=n=>n==null||isNaN(n)?'—':Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+function brNow(){const p=new Intl.DateTimeFormat('en-GB',{timeZone:TZ,hour12:false,weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date());const o={};p.forEach(x=>o[x.type]=x.value);return{wd:o.weekday,h:+o.hour%24,m:+o.minute,s:+o.second}}
+function status(){
+  const t=brNow(),sec=t.h*3600+t.m*60+t.s,wk=!['Sat','Sun'].includes(t.wd);
+  const O=9.5*3600,C=18*3600,M=5*3600;
+  const days=(n)=>n*86400;
+  let st,cls,nx,left;
+  if(wk&&sec>=O&&sec<C){st='ABERTO';cls='ok';nx='Fecha às 18:00';left=C-sec}
+  else if(wk&&sec>=M&&sec<O){st='MANUTENÇÃO';cls='wa';nx='Abre às 09:30';left=O-sec}
+  else{st='FECHADO';cls='no';nx='Abre às 09:30';
+    let add=wk&&sec<O?0:1;let d=t.wd;const order=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];let i=order.indexOf(t.wd);
+    if(wk&&sec<O)add=0;else{add=1;let j=(i+1)%7;while(j>4){add++;j=(j+1)%7}}
+    left=days(add)+O-sec;}
+  $('st').textContent=st;$('st').className='pill '+cls;
+  $('clk').textContent=String(t.h).padStart(2,'0')+':'+String(t.m).padStart(2,'0')+':'+String(t.s).padStart(2,'0');
+  $('nx').textContent=nx;
+  const d=Math.floor(left/86400),h=Math.floor(left%86400/3600),m=Math.floor(left%3600/60),s=left%60;
+  $('cd').textContent=(d?d+'d ':'')+[h,m,s].map(x=>String(x).padStart(2,'0')).join(':');
+}
+setInterval(status,1000);status();
+
+async function one(url){
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),7000);
+  try{const r=await fetch(url,{cache:'no-store',signal:c.signal});if(!r.ok)throw new Error('http');return await r.json()}
+  finally{clearTimeout(t)}
+}
+async function getJSON(url,proxy){
+  const list=[url];
+  if(proxy){list.push('https://corsproxy.io/?'+encodeURIComponent(url));list.push('https://api.allorigins.win/raw?url='+encodeURIComponent(url))}
+  for(const u of list){try{return await one(u)}catch(e){}}
+  throw new Error('falha');
+}
+async function loadUSD(){
+  try{
+    const j=await getJSON('https://economia.awesomeapi.com.br/last/USD-BRL');const d=j.USDBRL;
+    $('usd').textContent=brl(+d.bid);
+    const p=+d.pctChange;$('chg').textContent=(p>=0?'▲ +':'▼ ')+fmt(p)+'%';$('chg').className=p>=0?'ok':'no';
+    $('hl').textContent='Máx '+fmt(+d.high)+' · Mín '+fmt(+d.low);
+    $('usdt').textContent='AwesomeAPI · '+new Date(d.create_date.replace(' ','T')+'-03:00').toLocaleTimeString('pt-BR',{timeZone:TZ});
+    return;
+  }catch(e){}
+  try{
+    const j=await getJSON('https://open.er-api.com/v6/latest/USD');
+    $('usd').textContent=brl(j.rates.BRL);$('chg').textContent='';$('hl').textContent='';
+    $('usdt').textContent='Cotação de referência (open.er-api), atualizada 1x ao dia';return;
+  }catch(e){}
+  try{
+    const j=await getJSON('https://api.frankfurter.app/latest?from=USD&to=BRL');
+    $('usd').textContent=brl(j.rates.BRL);$('chg').textContent='';$('hl').textContent='';
+    $('usdt').textContent='Referência BCE (frankfurter), de '+j.date;return;
+  }catch(e){}
+  $('usd').textContent='indisponível';$('usdt').textContent='Não foi possível obter o câmbio agora.';
+}
+let bonds=[],filter='Todos';
+function cat(n){n=n.toLowerCase();return n.includes('selic')?'Selic':n.includes('ipca')?'IPCA+':n.includes('renda')?'Renda+':n.includes('educa')?'Educa+':n.includes('prefix')?'Prefixado':'Outros'}
+function render(){
+  const cats=['Todos',...new Set(bonds.map(b=>b.c))];
+  $('chips').innerHTML='';
+  cats.forEach(c=>{const b=document.createElement('button');b.className='chip'+(c===filter?' on':'');b.textContent=c;b.onclick=()=>{filter=c;render()};$('chips').appendChild(b)});
+  const L=$('list');L.innerHTML='';
+  bonds.filter(b=>filter==='Todos'||b.c===filter).forEach(b=>{
+    const e=document.createElement('div');e.className='bond';
+    const t=document.createElement('div');t.className='row';
+    const n=document.createElement('span');n.className='nm';n.textContent=b.nm;
+    const v=document.createElement('span');v.className='mut';v.textContent='Venc. '+b.mt;
+    t.append(n,v);e.appendChild(t);
+    const g=document.createElement('div');g.className='grid';
+    [['Taxa compra',fmt(b.rate)+'% a.a.'],['Taxa resgate',fmt(b.red)+'% a.a.'],['Preço unit.',brl(b.pu)],['Mínimo',brl(b.min)]].forEach(([k,x])=>{const d=document.createElement('div');const s=document.createElement('span');s.className='mut';s.textContent=k;const bb=document.createElement('b');bb.textContent=x;d.append(s,bb);g.appendChild(d)});
+    e.appendChild(g);L.appendChild(e);
+  });
+  if(!L.children.length)L.textContent='Nenhum título.';
+}
+async function loadBonds(){
+  $('err').textContent='';
+  try{
+    const j=await getJSON('https://www.tesourodireto.com.br/json/br/com/b3/tesourodireto/service/api/treasurybondsinfo.json',true);
+    const r=j.response;
+    bonds=r.TrsrBdTradgList.map(x=>({nm:x.TrsrBd.nm,mt:new Date(x.TrsrBd.mtrtyDt).toLocaleDateString('pt-BR',{timeZone:'UTC'}),rate:x.TrsrBd.anulInvstmtRate,red:x.TrsrBd.anulRedRate,pu:x.TrsrBd.untrInvstmtVal,min:x.TrsrBd.minInvstmtAmt,c:cat(x.TrsrBd.nm)}));
+    const m=r.TrsrBondMkt;
+    if(m)$('src').textContent='Fonte (Tesouro): abertura '+new Date(m.opngDtTm).toLocaleTimeString('pt-BR',{timeZone:TZ,hour:'2-digit',minute:'2-digit'})+' · fechamento '+new Date(m.clsgDtTm).toLocaleTimeString('pt-BR',{timeZone:TZ,hour:'2-digit',minute:'2-digit'})+' · cotação '+new Date(m.qtnDtTm).toLocaleString('pt-BR',{timeZone:TZ});
+    render();
+  }catch(e){
+    $('list').innerHTML='<div class="mut">Não consegui carregar os títulos (o site do Tesouro pode bloquear acesso direto do navegador). Toque abaixo para ver ao vivo na fonte oficial.</div><p><a href="https://www.tesourodireto.com.br/titulos/precos-e-taxas.htm" target="_blank" rel="noopener">Abrir preços e taxas oficiais →</a></p>';
+    $('chips').innerHTML='';
+  }
+}
+function all(){loadUSD();loadBonds()}
+$('rf').onclick=all;all();
+setInterval(loadUSD,30000);setInterval(loadBonds,60000);
+</script>
+</body>
+</html>
